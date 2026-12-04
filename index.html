@@ -484,14 +484,14 @@ body{font-family:'Noto Sans',sans-serif;background:var(--bg);color:var(--text);-
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-<script type="text/babel">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+<script type="text/babel" data-presets="react">
 const {useState,useCallback,useRef,useEffect} = React;
 
 // ═══ SUPABASE CONFIG ═══
 const SUPABASE_URL = "https://ulgrfumbwjovbjzjiems.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVsZ3JmdW1id2pvdmJqemppZW1zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjczNzIyNjcsImV4cCI6MjA4Mjk0ODI2N30.ix5Vh4Y3GXNbQbzVtTD_WSko0L3cr5q_eCnTuDEMh7M";
-const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+let studyAccess;
 
 const CLASS_SOURCES=[{id:1,key:"HSK_1",label:"HSK 1",icon:"一",word_count:273,level:"H1"}];
 const SELF_SOURCES=[
@@ -540,72 +540,58 @@ function guessTone(py) {
 }
 
 // ═══ DATA FETCHING HOOK ═══
-function useWords(sourceKey) {
-  const [words, setWords] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function fetchAllWords() {
-      setLoading(true);
-      setError(null);
-      try {
-        // Supabase caps at 1000 rows per request — fetch in batches
-        let allData = [];
-        let from = 0;
-        const batchSize = 1000;
-        while (true) {
-          const { data, error: err } = await supabase
-            .from("chinese_study_app_hanzi_database")
-            .select("*")
-            .order("id", { ascending: true })
-            .range(from, from + batchSize - 1);
-          if (err) throw err;
-          if (!data || data.length === 0) break;
-          allData = allData.concat(data);
-          if (data.length < batchSize) break;  // last page
-          from += batchSize;
-        }
-        if (!cancelled) {
-          const cols = allData[0] ? Object.keys(allData[0]) : [];
-          console.log("✅ Supabase loaded", allData.length, "total rows (batched)");
-          console.log("📋 Columns:", cols.join(", "));
-          if (allData[0]) console.log("🔍 Sample row:", JSON.stringify(allData[0]).slice(0, 800));
-          // Log unique values of potential source columns for debugging
-          const possibleSourceCols = cols.filter(c => 
-            /source|caller|level|book|category|type|group/i.test(c)
-          );
-          possibleSourceCols.forEach(col => {
-            const unique = [...new Set(allData.map(r => r[col]).filter(Boolean))];
-            console.log(`🏷️ Unique "${col}" values:`, unique.slice(0, 20).join(", "));
-          });
-          setWords(allData.map(mapRow));
-        }
-      } catch (e) {
-        console.error("❌ Supabase fetch error:", e);
-        if (!cancelled) setError(e.message || "Failed to load words");
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-    fetchAllWords();
-    return () => { cancelled = true; };
-  }, [sourceKey]);
-
-  return { words, loading, error };
+function useTechnicalState() {
+  const [state,setState]=useState({user:studyAccess.user(),notice:''});
+  useEffect(()=>studyAccess.subscribe(setState),[]);
+  return state;
 }
-
-// ═══ RATING PERSISTENCE ═══
-async function saveRating(wordId, ratingValue) {
-  try {
-    const { error } = await supabase
-      .from("chinese_study_app_user_word_ratings")
-      .upsert({ word_id: wordId, rating: ratingValue, rated_at: new Date().toISOString() }, { onConflict: "word_id" });
-    if (error) console.warn("Rating save error:", error);
-  } catch (e) {
-    console.warn("Rating save failed:", e);
-  }
+function TechnicalAccount(){
+  const {user,notice}=useTechnicalState();
+  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[message,setMessage]=useState('');
+  const submit=async e=>{e.preventDefault();try{await studyAccess.signIn(email,password);setMessage('');}
+    catch{setMessage('Sign-in was not confirmed. Use an existing approved Technical account.');}finally{setPassword('');}};
+  const exportLocal=(unattributed=false)=>{try{const data=unattributed?studyAccess.unattributedRecovery():studyAccess.recovery();const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+    const a=document.createElement('a');a.href=url;a.download='private-chinese-study-recovery.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch{setMessage('Verify the original account before exporting its retained work.');}};
+  return React.createElement('section',{style:{padding:12,fontSize:13,borderBottom:'1px solid var(--border)'}},
+    React.createElement('p',null,notice||'Sample study is available. Sign in to load your Technical collection.'),
+    user?React.createElement('div',{'data-technical-private':user.id},React.createElement('span',null,user.email||'Verified Technical account'),
+      React.createElement('button',{onClick:()=>studyAccess.signOut().catch(()=>setMessage('Sign-out is held; retry before leaving this device.'))},'Sign out'),
+      React.createElement('button',{onClick:()=>exportLocal(false)},'Export retained work')):
+      React.createElement('form',{onSubmit:submit},React.createElement('input',{type:'email',required:true,placeholder:'Existing account email',value:email,onChange:e=>setEmail(e.target.value)}),
+        React.createElement('input',{type:'password',required:true,autoComplete:'current-password',placeholder:'Password',value:password,onChange:e=>setPassword(e.target.value)}),
+        React.createElement('button',{type:'submit'},'Sign in to Technical'),
+        React.createElement('button',{type:'button',onClick:()=>studyAccess.verify().catch(()=>setMessage('Access is still held; sign in to the original account.'))},'Verify existing session'),
+        React.createElement('button',{type:'button',onClick:()=>exportLocal(true)},'Export local sample work')),
+    message&&React.createElement('p',{role:'status'},message));
+}
+function useWords(sourceKey) {
+  const {user}=useTechnicalState();
+  const [words,setWords]=useState([]),[owner,setOwner]=useState(null),[loading,setLoading]=useState(false),[error,setError]=useState(null);
+  useEffect(()=>{
+    let cancelled=false; setWords([]);setOwner(null);
+    if(!user){setLoading(false);setError('Technical access is held. Showing local sample words.');return;}
+    setLoading(true);setError(null);
+    studyAccess.run(async db=>{
+      const all=[];
+      for(let from=0;;from+=1000){
+        const result=await db.from('chinese_study_app_hanzi_database').select('*').order('id',{ascending:true}).range(from,from+999);
+        if(result.error)throw result.error;
+        all.push(...(result.data||[]));if(!result.data||result.data.length<1000)break;
+      }
+      return {data:all};
+    }).then(result=>{if(!cancelled&&studyAccess.accept(result)){setWords(result.data.map(mapRow));setOwner(result.owner);}})
+      .catch(()=>{if(!cancelled){setWords([]);setOwner(null);setError('Collection access is unavailable. Local samples and retained work remain on this device.');}})
+      .finally(()=>{if(!cancelled)setLoading(false);});
+    return()=>{cancelled=true;};
+  },[sourceKey,user?.id]);
+  return {words,owner,loading,error};
+}
+async function saveRating(wordId,ratingValue,owner){
+  if(!owner||studyAccess.user()?.id!==owner)throw Error('Original Technical account required');
+  return studyAccess.write('rating:'+wordId,{word_id:wordId,rating:ratingValue,rated_at:new Date().toISOString()},
+    (db,uid,payload)=>db.from('chinese_study_app_user_word_ratings').upsert(payload,{onConflict:'word_id'}).select().single(),
+    (result,uid,payload)=>result.data?.word_id===payload.word_id&&result.data?.rating===payload.rating);
 }
 
 // ═══ FALLBACK SAMPLE DATA (only if Supabase fails) ═══
@@ -640,19 +626,45 @@ const THEMES=[
   {key:"sunset",label:"Sunset",cls:"th-sunset"},
 ];
 
-function DrawCanvas({clearRef}){
-  const ref=useRef(null),drw=useRef(false),lst=useRef(null);
-  useEffect(()=>{const c=ref.current;if(!c)return;const x=c.getContext("2d"),r=c.getBoundingClientRect();c.width=r.width*2;c.height=r.height*2;x.scale(2,2);x.lineCap="round";x.lineJoin="round";x.lineWidth=3;const s=getComputedStyle(document.documentElement);x.strokeStyle=s.getPropertyValue('--canvas-stroke').trim()||"#444";},[]);
-  const gp=e=>{const c=ref.current,r=c.getBoundingClientRect(),t=e.touches?e.touches[0]:e;return{x:t.clientX-r.left,y:t.clientY-r.top}};
-  const sd=e=>{drw.current=true;lst.current=gp(e)};const ed=()=>{drw.current=false;lst.current=null};
-  const mv=e=>{if(!drw.current)return;e.preventDefault();const x=ref.current.getContext("2d"),p=gp(e);x.beginPath();x.moveTo(lst.current.x,lst.current.y);x.lineTo(p.x,p.y);x.stroke();lst.current=p};
-  const cl=()=>{const c=ref.current;c.getContext("2d").clearRect(0,0,c.width,c.height)};
-  useEffect(()=>{if(clearRef)clearRef.current=cl},[clearRef]);
-  return React.createElement("div",{className:"crd"},
-    React.createElement("button",{className:"ccl",onClick:cl},"✕ Clear"),
-    React.createElement("canvas",{ref,className:"cvs",onMouseDown:sd,onMouseUp:ed,onMouseLeave:ed,onMouseMove:mv,onTouchStart:sd,onTouchEnd:ed,onTouchMove:mv}),
-    React.createElement("div",{className:"cvh"},"Draw hanzi here")
-  );
+function DrawCanvas({clearRef,owner,wordId}){
+  const ref=useRef(null),drw=useRef(false),lst=useRef(null),documentId=useRef(crypto.randomUUID());
+  const topic='ink:'+wordId,canvasReady=useRef(false),dirty=useRef(false),retaining=useRef(false);
+  const retain=()=>{
+    const canvas=ref.current;if(!canvas||!canvasReady.current||!dirty.current||retaining.current)return;
+    retaining.current=true;dirty.current=false;
+    try{studyAccess.checkpoint(documentId.current,topic,{png:canvas.toDataURL()},owner);}
+    finally{retaining.current=false;}
+  };
+  const warn=()=>window.alert('Handwriting is retained in this open tab. Keep it open and export the work before leaving; browser storage is unavailable.');
+  useEffect(()=>{
+    const canvas=ref.current;if(!canvas)return;const context=canvas.getContext('2d'),r=canvas.getBoundingClientRect();
+    canvas.width=r.width*2;canvas.height=r.height*2;context.scale(2,2);context.lineCap='round';context.lineJoin='round';context.lineWidth=3;
+    context.strokeStyle=getComputedStyle(document.documentElement).getPropertyValue('--canvas-stroke').trim()||'#444';
+    let live=true;const saved=studyAccess.recover(topic,owner);
+    if(saved?.value?.png){const img=new Image();img.onload=()=>{if(live){context.drawImage(img,0,0,canvas.width/2,canvas.height/2);canvasReady.current=true;}};img.src=saved.value.png;}
+    else canvasReady.current=true;
+    const stop=studyAccess.subscribe(({user})=>{if(!user||user.id!==owner){try{retain();}catch{warn();}}});
+    return()=>{live=false;try{retain();}catch{}stop();};
+  },[owner,wordId]);
+  const gp=e=>{const canvas=ref.current,r=canvas.getBoundingClientRect(),t=e.touches?e.touches[0]:e;return{x:t.clientX-r.left,y:t.clientY-r.top};};
+  const sd=e=>{if(!canvasReady.current)return;drw.current=true;lst.current=gp(e);};
+  const ed=()=>{drw.current=false;lst.current=null;try{retain();}catch{warn();}};
+  const mv=e=>{if(!drw.current)return;e.preventDefault();const context=ref.current.getContext('2d'),p=gp(e);
+    context.beginPath();context.moveTo(lst.current.x,lst.current.y);context.lineTo(p.x,p.y);context.stroke();lst.current=p;dirty.current=true;};
+  const reset=(explicitClear)=>{
+    try{retain();}catch{warn();}
+    documentId.current=crypto.randomUUID();
+    const canvas=ref.current;canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
+    // Navigation archives the old document and never checkpoints its temporary
+    // blank canvas. Only the learner's explicit Clear records an empty drawing.
+    dirty.current=explicitClear;
+    if(explicitClear){try{retain();}catch{warn();}}
+  };
+  useEffect(()=>{if(clearRef)clearRef.current=()=>reset(false);return()=>{if(clearRef)clearRef.current=null;};},[clearRef,owner,wordId]);
+  return React.createElement('div',{className:'crd'},
+    React.createElement('button',{className:'ccl',onClick:()=>reset(true)},'✕ Clear'),
+    React.createElement('canvas',{ref,className:'cvs',onMouseDown:sd,onMouseUp:ed,onMouseLeave:ed,onMouseMove:mv,onTouchStart:sd,onTouchEnd:ed,onTouchMove:mv}),
+    React.createElement('div',{className:'cvh'},'Draw hanzi here'));
 }
 
 function Exp({c,label,icon,o,tog,pc,children}){
@@ -729,10 +741,10 @@ function Home({onSelect}){
 }
 
 function Study({source,onBack}){
-  const {words:W, loading, error} = useWords(source?.key || null);
+  const {words:W, owner, loading, error} = useWords(source?.key || null);
   const [idx,setIdx]=useState(0);
   const [mode,setMode]=useState("hanzi");
-  const [rating,setRating]=useState(null);
+  const [rating,setRating]=useState(null),[ratingNotice,setRatingNotice]=useState("");
   const [step,setStep]=useState(0);
   const [tO,setTO]=useState(false);
   const [rO,setRO]=useState(false);
@@ -754,9 +766,15 @@ function Study({source,onBack}){
   const shf=()=>{let n;do{n=Math.floor(Math.random()*total)}while(n===safeIdx&&total>1);setDir("r");setIdx(n);rst()};
   const tap=()=>{if(step<4)setStep(s=>s+1)};
 
-  const handleRate=(val)=>{
+  const handleRate=async(val)=>{
+    const ratingOwner=owner||studyAccess.user()?.id||'unattributed';
+    try{studyAccess.checkpoint(crypto.randomUUID(),'rating:'+w.id,{word:w,rating:val,source:owner?'technical':'sample'},ratingOwner);}
+    catch{setRatingNotice('Keep this page open: the local rating could not be retained.');return;}
     setRating(val);
-    saveRating(w.id, val);
+    if(!owner){setRatingNotice('Sample rating retained on this device only.');return;}
+    setRatingNotice('Saving…');
+    try{const result=await saveRating(w.id,val,owner);if(studyAccess.accept(result))setRatingNotice('Rating saved.');}
+    catch{setRatingNotice('Save unconfirmed. Your original rating is retained for review; it will not be sent again automatically.');}
   };
 
   // Loading state — rendered AFTER all hooks
@@ -820,7 +838,7 @@ function Study({source,onBack}){
       React.createElement("div",{className:"gc-mo"},w.mn),
       step>=2&&w.sn&&React.createElement(React.Fragment,null,bln("gc-sb"),w.sm&&React.createElement("div",{className:"gc-sm"},w.sm))
     ),
-    React.createElement("div",{className:"fup",style:{animationDelay:"80ms"}},React.createElement(DrawCanvas,{clearRef:cr})),
+    React.createElement("div",{className:"fup",style:{animationDelay:"80ms"}},React.createElement(DrawCanvas,{clearRef:cr,owner:owner||studyAccess.user()?.id||"unattributed",wordId:w.id,key:(owner||studyAccess.user()?.id||"unattributed")+":"+w.id})),
     React.createElement("div",{className:"hc fup",style:{animationDelay:"140ms"},onClick:tap},
       step===0&&React.createElement("div",{className:"hc-ph"},IC.eye()," Tap to reveal hint"),
       step>=1&&React.createElement("div",{className:"hc-r"},React.createElement("div",{className:"hc-ht"},IC.bulb()," ",w.ht)),
@@ -830,7 +848,8 @@ function Study({source,onBack}){
     )
   );
 
-  return React.createElement("div",{style:{paddingBottom:120}},
+  return React.createElement("div",{style:{paddingBottom:120},'data-technical-private':owner||undefined,hidden:!!owner&&studyAccess.user()?.id!==owner},
+    ratingNotice&&React.createElement('p',{role:'status',style:{padding:'8px 16px'}},ratingNotice),
     showError && React.createElement("div",{style:{background:"#ff444420",borderBottom:"1px solid #ff444444",padding:"8px 16px",textAlign:"center",fontSize:13,color:"var(--accent)"}},
       "⚠ Could not load from database: ",error,". Showing sample data."),
     React.createElement("div",{className:"shdr"},
@@ -855,7 +874,7 @@ function Study({source,onBack}){
             React.createElement("div",{className:"rdd"},"Group: "+w.sg))))),
       React.createElement("div",{className:"rsc fup",style:{animationDelay:"320ms"}},
         React.createElement("div",{className:"rtt"},"Change Rating"),
-        React.createElement("div",{className:"rrw"},RI.map((ic,i)=>React.createElement("button",{key:i,className:`rrb ${rating===i?"se":""}`,onClick:()=>handleRate(i),style:rating===i?{borderColor:RC[i],boxShadow:`0 0 14px ${RC[i]}33`,background:`${RC[i]}15`}:{}},ic,React.createElement("span",{className:"tip"},RL[i])))))
+        React.createElement("div",{className:"rrw",title:ratingNotice},RI.map((ic,i)=>React.createElement("button",{key:i,className:`rrb ${rating===i?"se":""}`,onClick:()=>handleRate(i),style:rating===i?{borderColor:RC[i],boxShadow:`0 0 14px ${RC[i]}33`,background:`${RC[i]}15`}:{}},ic,React.createElement("span",{className:"tip"},RL[i])))))
     ),
     React.createElement("div",{className:"bb"},
       React.createElement("div",{className:"btr"},React.createElement("div",{className:"bfl",style:{width:`${prog}%`}})),
@@ -990,8 +1009,12 @@ function Bridge(){
 function More({theme,setTheme}){
   const [dbStatus,setDbStatus]=useState("connecting");
   const [totalWords,setTotalWords]=useState(0);
-  useEffect(()=>{(async()=>{try{const{count,error}=await supabase.from("chinese_study_app_hanzi_database").select("*",{count:"exact",head:true});if(error)throw error;setTotalWords(count||0);setDbStatus("connected")}catch(e){setDbStatus("error")}})()},[]);
-  return React.createElement("div",{className:"srs"},
+  const {user}=useTechnicalState();
+  useEffect(()=>{let cancelled=false;setTotalWords(0);setDbStatus('connecting');
+    studyAccess.run(db=>db.from('chinese_study_app_hanzi_database').select('*',{count:'exact',head:true}))
+      .then(result=>{if(!cancelled&&studyAccess.accept(result)){setTotalWords(result.count||0);setDbStatus('connected');}})
+      .catch(()=>{if(!cancelled)setDbStatus('error');});return()=>{cancelled=true;};},[user?.id]);
+  return React.createElement("div",{className:"srs",'data-technical-private':user?.id||undefined},
     React.createElement("div",{className:"srs-hd fup"},
       React.createElement("div",{className:"srs-gl"},"更"),
       React.createElement("div",null,
@@ -1024,6 +1047,7 @@ function More({theme,setTheme}){
 }
 
 function App(){
+  const {user}=useTechnicalState();
   const [tab,setTab]=useState("home");
   const [v,setV]=useState("home");
   const [src,setSrc]=useState(null);
@@ -1032,12 +1056,13 @@ function App(){
   const goStudy=()=>{setSrc(CLASS_SOURCES[0]);setV("study");setTab("study")};
   const startFocus=f=>{if(f&&f.key==="bridge"){setTab("bridge");return}goStudy()};
   return React.createElement("div",null,
+    React.createElement(TechnicalAccount),
     tab==="home"&&React.createElement(HomeFocus,{onStart:startFocus,onStats:()=>setTab("more")}),
     tab==="study"&&v==="home"&&React.createElement(Home,{onSelect:s=>{setSrc(s);setV("study")}}),
-    tab==="study"&&v==="study"&&React.createElement(Study,{source:src,onBack:()=>setV("home")}),
+    tab==="study"&&v==="study"&&React.createElement(Study,{key:user?.id||"sample",source:src,onBack:()=>setV("home")}),
     tab==="srs"&&React.createElement(SRS,{onStudy:goStudy}),
     tab==="bridge"&&React.createElement(Bridge),
-    tab==="more"&&React.createElement(More,{theme,setTheme}),
+    tab==="more"&&React.createElement(More,{key:user?.id||"sample",theme,setTheme}),
     React.createElement("div",{className:"brail"},
       [{k:"home",i:"家",l:"Home"},{k:"study",i:"学",l:"Study"},{k:"srs",i:"复",l:"SRS"},{k:"bridge",i:"橋",l:"Bridge"},{k:"more",i:"更",l:"More"}].map(t=>
         React.createElement("button",{key:t.k,className:"bri"+(tab===t.k?" on":""),onClick:()=>{setTab(t.k);setV("home")}},
@@ -1045,7 +1070,12 @@ function App(){
   );
 }
 
-ReactDOM.createRoot(document.getElementById("app")).render(React.createElement(App));
+import('./js/study-access.mjs').then(({createStudyAccess})=>{
+  studyAccess=createStudyAccess({createClient:window.supabase.createClient,url:SUPABASE_URL,key:SUPABASE_ANON_KEY,
+    storage:localStorage,prefix:'cn-simple:technical-recovery:v1',tables:['chinese_study_app_hanzi_database','chinese_study_app_user_word_ratings']});
+  studyAccess.subscribe(({user})=>{for(const node of document.querySelectorAll('[data-technical-private]'))if(!user||node.dataset.technicalPrivate!==user.id)node.hidden=true;});
+  ReactDOM.createRoot(document.getElementById('app')).render(React.createElement(App));
+}).catch(()=>{document.getElementById('app').textContent='Study access could not start. Reload to retry; existing local data is retained.';});
 </script>
 </body>
 </html>
