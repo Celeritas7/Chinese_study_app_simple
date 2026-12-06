@@ -27,12 +27,16 @@ The app-specific wrapper allowlists exactly these resources:
 | Resource | Existing operation retained |
 | --- | --- |
 | `chinese_study_app_hanzi_database` | Ordered, paginated reads and exact count |
-| `chinese_study_app_user_word_ratings` | Upsert `word_id`, `rating`, `rated_at`; original conflict key `word_id` |
+| `chinese_study_app_user_word_ratings` | **HELD — not in the active resource allowlist** |
 
-The rating table is still the original shared row contract. The candidate adds
-no `user_id`, changes no legacy ownership, and does not classify shared content
-as public or privately owned. Those remain separate owner decisions enforced by
-the later reviewed server policies.
+The retained actual catalog shows that the former write is incompatible: the
+main rating table references the main Chinese vocabulary, not the Simple Hanzi
+collection; it uses a different owner/conflict and timestamp contract. Do not
+infer an ID mapping, change historical rows, add a grant, or dispatch a legacy
+rating. The candidate preserves Simple ratings on-device under the original
+account and exact source/word identity, pending a separately qualified
+server persistence contract. This is an explicit temporary limitation, not
+an online-save success or a decision to permanently abandon synchronization.
 
 ## Retention and offline sample behavior
 
@@ -49,23 +53,24 @@ mutation receipt has a unique key, preventing a second tab's stale snapshot from
 replacing another tab's recovery document. Original ink is captured on an account boundary and hidden before another account's collection can appear. Navigation archives the original drawing and never checkpoints its temporary blank replacement. Explicit Clear creates a separate empty checkpoint without removing the archived ink. Only the matching verified account can recover/export its private records through the UI. While signed out, **Export local sample work** exports only explicitly unattributed sample checkpoints; it cannot reveal an account's private records or assign the samples to a later account.
 Existing keys and unrelated cached/offline data are untouched.
 
-A mutation stores its original owner, payload, and operation key before HTTP
-dispatch. An unconfirmed write retains that receipt and blocks another dispatch
-for that operation. It is never replayed automatically, including after reload.
-A save needs a returned row matching the original word and rating; empty, null, or mismatched results stay unconfirmed. An acknowledged result is shown as saved only if the original account and UI generation still match. **Export retained work** produces a private local JSON
-backup for the currently verified account. Reconciliation of an uncertain result
-requires separately authorized review; this branch does not invent a receipt or
-idempotency contract for the existing rating table. Local storage quota failure
-blocks network dispatch and retains an owner-bound in-memory copy for the open tab; the learner must keep the tab open and export the work before leaving.
+The original mutation journal and recovery export remain intact. New rating
+selections use uniquely keyed local checkpoints containing the full original
+word and rating. Sample and Technical words use separate topic identities,
+and a changed account or different word content cannot claim the checkpoint.
+An exact matching historical local checkpoint can be read without rewriting
+it. No historical mutation receipt is automatically replayed. The UI states
+that ratings are retained on this device only, not saved online. A local
+storage quota failure retains the existing owner-bound in-memory evidence;
+keep the tab open and export before leaving.
 
 ## Automated verification
 
 Run `npm ci --ignore-scripts --no-audit --no-fund` and `npm test`.
 
-The 30 tests include the shared guard protocol, the actual installed SDK's
+The tests include the shared guard protocol, the actual installed SDK's
 builders/bearer selection with fictional Auth and transport, local receipt and
 checkpoint ownership, denied access without Auth events, and no uncertain replay.
-Application tests parse the full inline script with the pinned Babel version,
+Application tests include no-dispatch and exact local-rating recovery regressions, and parse the full inline script with the pinned Babel version,
 execute the real word pagination and rating handlers, and exercise the real canvas checkpoint callback with a synthetic canvas. Regressions cover navigation archival, explicit Clear, and a storage-quota failure with one persistence attempt, one notification, retained in-memory ink, and an unattributed-only local export. Every HTTP/Auth boundary is
 fictional; no hosted data request or account mutation is used. These are not
 hosted acceptance or full browser rendering tests.

@@ -587,11 +587,33 @@ function useWords(sourceKey) {
   },[sourceKey,user?.id]);
   return {words,owner,loading,error};
 }
-async function saveRating(wordId,ratingValue,owner){
-  if(!owner||studyAccess.user()?.id!==owner)throw Error('Original Technical account required');
-  return studyAccess.write('rating:'+wordId,{word_id:wordId,rating:ratingValue,rated_at:new Date().toISOString()},
-    (db,uid,payload)=>db.from('chinese_study_app_user_word_ratings').upsert(payload,{onConflict:'word_id'}).select().single(),
-    (result,uid,payload)=>result.data?.word_id===payload.word_id&&result.data?.rating===payload.rating);
+// The retained Technical catalog binds the former ratings destination to the
+// main Chinese vocabulary, not this Hanzi collection. Numeric IDs are not a
+// mapping. Until a distinct, reviewed persistence contract exists, retain
+// the original rating and vocabulary identity locally; never dispatch it.
+function ratingTopic(word,source){
+  return 'rating:'+JSON.stringify([source,word.id,word.hz,word.py,word.mn]);
+}
+function retainRating(word,ratingValue,owner){
+  const current=studyAccess.user()?.id||'unattributed';
+  if(owner&&current!==owner)throw Error('Original Technical account required');
+  const source=owner?'technical':'sample';
+  return studyAccess.checkpoint(crypto.randomUUID(),ratingTopic(word,source),
+    {word,rating:ratingValue,source},owner||current);
+}
+function recoverRating(word,owner){
+  const current=studyAccess.user()?.id||'unattributed';
+  if(owner&&current!==owner)return null;
+  const source=owner?'technical':'sample', topic=ratingTopic(word,source);
+  const match=entry=>entry?.value?.source===source&&entry.value.word&&
+    ratingTopic(entry.value.word,source)===topic&&
+    Number.isInteger(entry.value.rating)&&entry.value.rating>=1&&entry.value.rating<=5;
+  const exact=studyAccess.recover(topic,owner||current);
+  if(match(exact))return exact.value.rating;
+  // Read only the matching legacy checkpoint. Never rewrite it or replay
+  // a historical mutation receipt, even if the numeric ID matches.
+  const legacy=studyAccess.recover('rating:'+word.id,owner||current);
+  return match(legacy)?legacy.value.rating:null;
 }
 
 // ═══ FALLBACK SAMPLE DATA (only if Supabase fails) ═══
@@ -760,21 +782,26 @@ function Study({source,onBack}){
   const prog = ((safeIdx+1)/total)*100;
   const showError = error && W.length === 0;
 
-  const rst=useCallback(()=>{setRating(null);setStep(0);setTO(false);setRO(false);setJO(false);if(cr.current)cr.current()},[]);
+  const ratingAccount=studyAccess.user()?.id||'unattributed';
+  useEffect(()=>{
+    if(loading){setRating(null);setRatingNotice('');return;}
+    try{
+      const saved=recoverRating(w,owner);
+      setRating(saved);
+      setRatingNotice(saved===null?'':owner?'Rating retained on this device only; online rating sync is held.':'Sample rating retained on this device only.');
+    }catch{setRating(null);setRatingNotice('Local rating recovery needs review; existing work has not been changed.');}
+  },[owner,ratingAccount,loading,w.id,w.hz,w.py,w.mn]);
+  const rst=useCallback(()=>{setRating(null);setRatingNotice('');setStep(0);setTO(false);setRO(false);setJO(false);if(cr.current)cr.current()},[]);
   const nxt=()=>{setDir("r");setIdx(i=>Math.min(i+1,total-1));rst()};
   const prv=()=>{setDir("l");setIdx(i=>Math.max(i-1,0));rst()};
   const shf=()=>{let n;do{n=Math.floor(Math.random()*total)}while(n===safeIdx&&total>1);setDir("r");setIdx(n);rst()};
   const tap=()=>{if(step<4)setStep(s=>s+1)};
 
   const handleRate=async(val)=>{
-    const ratingOwner=owner||studyAccess.user()?.id||'unattributed';
-    try{studyAccess.checkpoint(crypto.randomUUID(),'rating:'+w.id,{word:w,rating:val,source:owner?'technical':'sample'},ratingOwner);}
-    catch{setRatingNotice('Keep this page open: the local rating could not be retained.');return;}
+    try{retainRating(w,val,owner);}
+    catch{setRatingNotice('Keep this page open: the local rating could not be confirmed. Verify the original account or export retained work.');return;}
     setRating(val);
-    if(!owner){setRatingNotice('Sample rating retained on this device only.');return;}
-    setRatingNotice('Saving…');
-    try{const result=await saveRating(w.id,val,owner);if(studyAccess.accept(result))setRatingNotice('Rating saved.');}
-    catch{setRatingNotice('Save unconfirmed. Your original rating is retained for review; it will not be sent again automatically.');}
+    setRatingNotice(owner?'Rating retained on this device only; online rating sync is held.':'Sample rating retained on this device only.');
   };
 
   // Loading state — rendered AFTER all hooks
@@ -1072,7 +1099,7 @@ function App(){
 
 import('./js/study-access.mjs').then(({createStudyAccess})=>{
   studyAccess=createStudyAccess({createClient:window.supabase.createClient,url:SUPABASE_URL,key:SUPABASE_ANON_KEY,
-    storage:localStorage,prefix:'cn-simple:technical-recovery:v1',tables:['chinese_study_app_hanzi_database','chinese_study_app_user_word_ratings']});
+    storage:localStorage,prefix:'cn-simple:technical-recovery:v1',tables:['chinese_study_app_hanzi_database']});
   studyAccess.subscribe(({user})=>{for(const node of document.querySelectorAll('[data-technical-private]'))if(!user||node.dataset.technicalPrivate!==user.id)node.hidden=true;});
   ReactDOM.createRoot(document.getElementById('app')).render(React.createElement(App));
 }).catch(()=>{document.getElementById('app').textContent='Study access could not start. Reload to retry; existing local data is retained.';});

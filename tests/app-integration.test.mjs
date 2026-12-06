@@ -33,19 +33,42 @@ test('actual canvas checkpoints survive an account boundary under the original o
   f.change(B);assert.equal(f.retained()[0].owner,A);assert.equal(f.retained()[0].value.png,'data:image/png;base64,fixture-ink');
   await f.access.verify();assert.equal(f.access.recover('ink:7',A),null);assert.equal(f.values.get('unrelated-pack'),'keep');f.access.close();
 });
-test('actual page pins the tested SDK and preserves legacy shared rating shape',async()=>{
+test('actual page pins the SDK and never dispatches a Simple rating to the main vocabulary',async()=>{
   const f=fixture(tables);await f.access.ready;const app=appFixture(f.access);
   assert.match(app.html,/@supabase\/supabase-js@2\.120\.0/);assert.doesNotMatch(app.html,/supabase\s*\.\s*from|signUp\(/);
-  app.context.owner=A;await app.run('saveRating(7,3,owner)');
-  const payload=JSON.parse(f.calls[0][1].body);assert.equal(payload.word_id,7);assert.equal(payload.rating,3);assert.equal('user_id' in payload,false);f.access.close();
+  assert.match(app.html,/tables:\['chinese_study_app_hanzi_database'\]/);
+  app.context.owner=A;app.context.word={id:7,hz:'学',py:'xué',mn:'study'};
+  app.run('retainRating(word,3,owner)');
+  assert.equal(f.calls.length,0);
+  assert.equal(f.retained().length,1);assert.equal(f.retained()[0].kind,'draft');
+  assert.equal(f.retained()[0].owner,A);assert.equal(f.retained()[0].value.word.hz,'学');
+  assert.equal(f.retained()[0].value.rating,3);
+  assert.equal(app.run('recoverRating(word,owner)'),3);
+  const restored=appFixture(f.access);restored.context.owner=A;restored.context.word=app.context.word;
+  assert.equal(restored.run('recoverRating(word,owner)'),3);
+  f.access.close();
 });
-test('actual rating requires a matching representation before confirming the receipt',async()=>{
-  for(const response of ['[]','null','{"word_id":8,"rating":3}']){
-    const f=fixture(tables);await f.access.ready;f.setReply(async()=>new Response(response));
-    const app=appFixture(f.access);app.context.owner=A;
-    await assert.rejects(app.run('saveRating(7,3,owner)'));
-    assert.equal(f.retained()[0].state,'uncertain');assert.equal(f.calls.length,1);f.access.close();
-  }
+test('local ratings never conflate sample and Technical words, or a different account or word identity',async()=>{
+  const f=fixture(tables);await f.access.ready;const app=appFixture(f.access);
+  app.context.owner=A;app.context.word={id:7,hz:'学',py:'xué',mn:'study'};
+  app.run('retainRating(word,3,owner);retainRating(word,5,null)');
+  assert.equal(app.run('recoverRating(word,owner)'),3);
+  assert.equal(app.run('recoverRating(word,null)'),5);
+  assert.equal(app.run("recoverRating({...word,hz:'犬'},owner)"),null);
+  f.change(B);await f.access.verify();
+  assert.equal(app.run('recoverRating(word,owner)'),null);
+  assert.throws(()=>app.run('retainRating(word,4,owner)'));
+  assert.deepEqual(f.access.recovery(),[]);
+  assert.equal(f.calls.length,0);assert.equal(f.retained().length,2);f.access.close();
+});
+test('exact legacy local checkpoint is readable without changing it or replaying any receipt',async()=>{
+  const f=fixture(tables);await f.access.ready;const app=appFixture(f.access);
+  app.context.owner=A;app.context.word={id:7,hz:'学',py:'xué',mn:'study'};
+  f.access.checkpoint('legacy-original','rating:7',{word:app.context.word,rating:4,source:'technical'},A);
+  const before=JSON.stringify(f.retained());assert.equal(app.run('recoverRating(word,owner)'),4);
+  assert.equal(app.run('recoverRating(word,null)'),null);
+  assert.equal(app.run("recoverRating({...word,py:'xue'},owner)"),null);
+  assert.equal(JSON.stringify(f.retained()),before);assert.equal(f.calls.length,0);f.access.close();
 });
 test('actual navigation reset archives ink without writing a blank replacement',async()=>{
   const f=fixture(tables);await f.access.ready;const app=appFixture(f.access);app.context.owner=A;app.context.clearRef={current:null};
