@@ -46,6 +46,9 @@ test('actual page pins the SDK and never dispatches a Simple rating to the main 
   assert.equal(app.run('recoverRating(word,owner)'),3);
   const restored=appFixture(f.access);restored.context.owner=A;restored.context.word=app.context.word;
   assert.equal(restored.run('recoverRating(word,owner)'),3);
+  restored.run('retainRating(word,0,owner)');
+  assert.equal(restored.run('recoverRating(word,owner)'),0);
+  assert.equal(f.calls.length,0);
   f.access.close();
 });
 test('local ratings never conflate sample and Technical words, or a different account or word identity',async()=>{

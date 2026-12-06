@@ -607,7 +607,7 @@ function recoverRating(word,owner){
   const source=owner?'technical':'sample', topic=ratingTopic(word,source);
   const match=entry=>entry?.value?.source===source&&entry.value.word&&
     ratingTopic(entry.value.word,source)===topic&&
-    Number.isInteger(entry.value.rating)&&entry.value.rating>=1&&entry.value.rating<=5;
+    Number.isInteger(entry.value.rating)&&entry.value.rating>=0&&entry.value.rating<=5;
   const exact=studyAccess.recover(topic,owner||current);
   if(match(exact))return exact.value.rating;
   // Read only the matching legacy checkpoint. Never rewrite it or replay
